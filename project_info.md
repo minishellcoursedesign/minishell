@@ -3,7 +3,7 @@
 ## 一、工程目录结构树（推荐多文件模块化）
 
 ```text
-minshell/
+minishell/
 ├── Makefile                  # 编译规则：gcc -Wall -g，生成 ./minshell，支持 make clean
 ├── README.md                 # 运行方式、支持语法、分工说明
 ├── include/                  # 头文件：数据结构与函数声明
