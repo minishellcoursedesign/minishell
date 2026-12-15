@@ -1,0 +1,24 @@
+# 编译产物
+minishell
+*.o
+*.a
+*.so
+*.out
+a.out
+
+# 编辑器 / IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+
+# 调试与临时文件
+*.dSYM/
+core
+core.*
+vgcore.*
+*.log
+*.tmp
+*.bak
