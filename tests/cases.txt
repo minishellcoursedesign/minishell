@@ -1,0 +1,20 @@
+# minishell 测试用例
+# 格式：名称 @@ 输入（多条命令用 \n 分隔）@@ 期望输出（\n 表示换行）
+# 说明：输入里的 \\n 表示要传给命令的字面量 \n（如 printf '3 1 2\\n'）
+
+基础-echo @@ echo hello world @@ hello world
+基础-引号保持空格 @@ echo "hello   world" 'a b' @@ hello   world a b
+基础-空行与注释 @@ \n# 这是注释\necho fine @@ fine
+管道-单级 @@ echo hello | tr a-z A-Z @@ HELLO
+管道-多级 @@ printf '3 1 2\\n' | tr ' ' '\\n' | sort @@ 1\n2\n3
+重定向-输出与追加 @@ echo first > f1.txt\necho second >> f1.txt\ncat f1.txt @@ first\nsecond
+重定向-输入 @@ echo alpha > f2.txt\ncat < f2.txt @@ alpha
+重定向-管道后写文件 @@ printf 'b\\na\\n' | sort > f3.txt\ncat f3.txt @@ a\nb
+重定向-双重重定向 @@ echo hi > f4.txt\ncat < f4.txt > f5.txt\ncat f5.txt @@ hi
+重定向-带空格文件名 @@ echo "a b" > "f 6.txt"\ncat < "f 6.txt" @@ a b
+内建-cd与pwd @@ cd /\npwd @@ /
+内建-相对目录 @@ mkdir d1\necho ok > d1/x.txt\ncat < d1/x.txt @@ ok
+内建-export与env @@ export MYTEST=42\nenv | grep '^MYTEST=' @@ MYTEST=42
+内建-unset @@ export T1=1\nexport T2=2\nunset T1\nenv | grep '^T[12]=' @@ T2=2
+未知命令-不退出 @@ nosuchcmd_xyz\necho after @@ after
+退出-exit @@ echo bye\nexit\necho never @@ bye

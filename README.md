@@ -33,7 +33,7 @@
 
 ```text
 minishell/
-├── Makefile                  # 编译规则：gcc -Wall -g，生成 ./minshell，支持 make clean
+├── Makefile                  # 编译规则：gcc -Wall -g，生成 ./minishell，支持 make clean
 ├── README.md                 # 运行方式、支持语法、模块说明
 ├── project_info.md           # 项目设计文档（架构、数据结构、模块划分）
 ├── include/                  # 头文件：数据结构与函数声明
@@ -166,11 +166,11 @@ struct pipeline {
 git clone https://github.com/minishellcoursedesign/minishell.git
 cd minishell
 
-# 编译（生成 ./minshell）
+# 编译（生成 ./minishell）
 make
 
 # 运行
-./minshell
+./minishell
 
 # 清理构建产物
 make clean
@@ -179,13 +179,13 @@ make clean
 需要其他构建方式时，也可以直接调用 `gcc`（以实际 `Makefile` 为准）：
 
 ```bash
-gcc -Wall -g -Iinclude src/*.c -o minshell
+gcc -Wall -g -Iinclude src/*.c -o minishell
 ```
 
 ### 运行示例
 
 ```text
-$ ./minshell
+$ ./minishell
 minishell> ls -l
 minishell> echo hello world
 minishell> pwd
@@ -199,7 +199,7 @@ minishell> exit
 ## 运行时执行流程
 
 ```text
-[启动 ./minshell]
+[启动 ./minishell]
    │
    ├─→ init_shell()
    │      └─ install_signal_handlers()
@@ -250,8 +250,17 @@ bash run_tests.sh
 
 ## 当前开发进度
 
-仓库当前为**项目骨架**，目录与文件划分已按设计文档建立：
+**全部模块已实现，可直接编译运行：**
 
-- `project_info.md`：完整设计文档，已就绪
-- `include/*.h`、`src/*.c`、`Makefile`、`tests/*`：占位文件，待按上述模块逐个实现
-- 建议实现顺序：`parser` → `executor`（外部命令 + `waitpid`）→ `builtins` → `redirect` → `pipeline` → `signal_env` → `utils` → `shell_loop` 整合 → 测试
+- `project_info.md`：完整设计文档（架构、数据结构、关键流程、踩坑点、扩展方向）
+- `include/*.h`、`src/*.c`：所有模块均已实现，`make` 无警告编译通过
+- `Makefile`：支持 `make` / `make run` / `make test` / `make clean`
+- `tests/cases.txt`、`tests/run_tests.sh`：16 条自动化用例，执行 `make test` 或 `bash tests/run_tests.sh` 即可运行（Ubuntu 实测：编译 0 warning，16/16 通过）
+
+### 快速验证
+
+```bash
+make            # 编译，生成 ./minishell
+make test       # 运行自动化测试
+./minishell      # 交互式使用
+```
