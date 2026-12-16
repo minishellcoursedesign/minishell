@@ -49,18 +49,49 @@ int builtin_cd(int argc, char **argv)
     return 0;
 }
 
+/* 合法环境变量名：首字符为字母或下划线，其余为字母、数字或下划线 */
+static int is_valid_identifier(const char *s, size_t len)
+{
+    if (len == 0)
+        return 0;
+    if (!(isalpha((unsigned char)s[0]) || s[0] == '_'))
+        return 0;
+    for (size_t i = 1; i < len; i++) {
+        if (!(isalnum((unsigned char)s[i]) || s[i] == '_'))
+            return 0;
+    }
+    return 1;
+}
+
 int builtin_exit(int argc, char **argv)
 {
     int code = g_last_status;
-    if (argc >= 2)
-        code = atoi(argv[1]);
-    fflush(stdout);
+
+    if (argc > 2) {
+        fprintf(stderr, "minishell: exit: too many arguments\n");
+        return 1;
+    }
+    if (argc == 2) {
+        char *end = NULL;
+        errno = 0;
+        long v = strtol(argv[1], &end, 10);
+        if (argv[1][0] == '\0' || end == argv[1] || *end != '\0' || errno == ERANGE) {
+            fprintf(stderr, "minishell: exit: %s: numeric argument required\n", argv[1]);
+            code = 2;
+        } else {
+            code = (int)(v & 0xFF);
+        }
+    }
+
+    fflush(NULL);
     exit(code);
     return 0;   /* 不会执行到这里 */
 }
 
 int builtin_export(int argc, char **argv)
 {
+    int status = 0;
+
     if (argc < 2) {
         /* export 不带参数：列出当前环境变量 */
         for (char **e = environ; *e != NULL; e++)
@@ -71,22 +102,29 @@ int builtin_export(int argc, char **argv)
     for (int i = 1; i < argc; i++) {
         char *arg = argv[i];
         char *eq = strchr(arg, '=');
+        size_t namelen = (eq != NULL) ? (size_t)(eq - arg) : strlen(arg);
+
+        if (!is_valid_identifier(arg, namelen)) {
+            fprintf(stderr, "minishell: export: `%s': not a valid identifier\n", arg);
+            status = 1;
+            continue;
+        }
         if (eq == NULL) {
             /* export NAME：确保变量存在（已存在则保持原值） */
-            if (env_get(arg) == NULL)
-                env_set(arg, "");
+            if (env_get(arg) == NULL && env_set(arg, "") != 0) {
+                fprintf(stderr, "minishell: export: %s: %s\n", arg, strerror(errno));
+                status = 1;
+            }
             continue;
         }
         *eq = '\0';
-        if (arg[0] == '\0') {
-            fprintf(stderr, "minishell: export: `%s': not a valid identifier\n", argv[i]);
-            *eq = '=';
-            continue;
+        if (env_set(arg, eq + 1) != 0) {
+            fprintf(stderr, "minishell: export: %s: %s\n", arg, strerror(errno));
+            status = 1;
         }
-        env_set(arg, eq + 1);
         *eq = '=';
     }
-    return 0;
+    return status;
 }
 
 int builtin_unset(int argc, char **argv)

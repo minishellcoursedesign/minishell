@@ -6,7 +6,7 @@
 
 ## 核心流程（5 步循环）
 
-1. **打印提示符、读一行输入**（`getline` / `fgets`）
+1. **打印提示符（含当前路径）、读一行输入**（`getline` / `fgets`）
 2. **拆分命令 → `argv[]`**（分词、识别管道与重定向）
 3. **内建命令（`cd` / `exit` / `export` / `unset` / `env`）自己处理，其余 `fork` + `execvp` 起来**
 4. **有管道 / 重定向就用 `pipe` / `dup2` 接好**
@@ -33,10 +33,12 @@
 
 ```text
 minishell/
-├── Makefile                  # 编译规则：gcc -Wall -g，生成 ./minishell，支持 make clean
+├── Makefile                  # 编译规则：gcc -Wall -Wextra -g -O2 -std=gnu11，生成 ./minishell，支持 make clean
+├── .gitignore                # 忽略编译产物、编辑器与临时文件
 ├── README.md                 # 运行方式、支持语法、模块说明
 ├── project_info.md           # 项目设计文档（架构、数据结构、模块划分）
 ├── include/                  # 头文件：数据结构与函数声明
+│   ├── banner.h              # 启动欢迎横幅与颜色宏
 │   ├── shell.h               # 全局宏、结构体、模块接口汇总
 │   ├── parser.h              # 命令解析接口
 │   ├── executor.h            # 执行与进程管理接口
@@ -46,6 +48,7 @@ minishell/
 │   └── signal_env.h          # 信号与环境变量接口
 ├── src/                      # 源码实现
 │   ├── main.c                # 程序入口、初始化、启动主循环
+│   ├── banner.c              # 交互模式启动欢迎横幅
 │   ├── shell_loop.c          # REPL 主循环：提示符 → 读行 → 分发 → 回收
 │   ├── parser.c              # 分词、argv 构建、识别管道 / 重定向
 │   ├── executor.c            # 外部命令 fork+execvp、命令分发
@@ -63,44 +66,47 @@ minishell/
 
 ### 1. 初始化模块（`main.c`）
 
-在 `main()` 中调用 `init_shell()` 完成启动准备，然后进入 REPL 主循环。
+在 `main()` 中调用 `init_shell()` 完成启动准备，打印欢迎横幅后进入 REPL 主循环。
 
-- `install_signal_handlers()`：安装 `SIGINT`、`SIGCHLD` 处理
-- `init_env()`：继承 / 维护环境变量
-- `ignore_sigquit_optional()`：可选，屏蔽 `Ctrl+\` 等信号
+- `init_shell()`：调用 `install_signal_handlers()` 与 `init_env()`
+- `print_banner()`：交互模式下打印欢迎横幅（非交互输入时跳过）
 
 ### 2. 主循环模块（`shell_loop.c`）
 
-- `print_prompt()`：打印提示符（可含用户 / PWD 信息）
-- `read_input_line()`：读取一行输入
+- `print_prompt()`：打印 `minishell 当前路径> ` 形式的提示符
+  - 当前目录位于 `HOME` 下时用 `~` 缩写（如 `minishell ~/Desktop> `）
+  - 不在 `HOME` 下时显示绝对路径（如 `minishell /tmp> `）
+  - 非交互输入（管道 / 重定向）时不打印提示符，方便脚本化测试
+  - 每次循环重新读取 `getcwd()`，`cd` 后提示符立即更新
+- `format_prompt_path()`：负责上述路径缩写逻辑
+- `read_input_line()`：`getline` 读取一行，`EINTR` 时重试
 - `trim_and_skip_empty()`：去除首尾空白、跳过空行
-- `dispatch_line()`：解析并执行，处理返回值
+- `dispatch_line()`：解析并执行，更新 `g_last_status`（语法错误为 2）
 
 ### 3. 解析模块（`parser.c`）
 
-- `tokenize()`：按空格、引号、元字符切分
-- `parse_pipeline()`：按 `|` 拆成多个命令段
-- `parse_redirections()`：识别 `<`、`>`、`>>` 并提取文件名
-- `build_argv()`：构建 `char *argv[]`
-- `free_command()`：释放解析结果
+- `tokenize()`：按空白、引号（`'...'` / `"..."`）、反斜杠转义与元字符切分，`#` 开头的词视为注释
+- `parse_pipeline()`：按 `|` 把 token 序列拆成多个命令段
+- `parse_command()`：识别 `<`、`>`、`>>` 与文件名，其余 token 构建 `argv`
+- `parse_line()`：对外入口，返回 `struct pipeline`
+- `free_pipeline()` / `free_command()`：释放解析结果
 
 ### 4. 命令分发模块（`executor.c`）
 
-- `is_builtin(cmd)`：判断是否为内建命令
-- `run_builtin()`：在父进程中直接执行内建命令
-- `run_external()`：
-  - `fork_process()`：`fork()` 创建子进程
-  - `child_exec()`：`setup_redirections()` → `connect_pipeline_fd()` → `restore_signal_default()` → `execvp()/execve()`
-  - `parent_wait()`：`waitpid` 回收子进程
+- `execute_pipeline()`：单条命令时区分内建 / 外部命令，多段时交给 `run_pipeline()`
+- `is_builtin()`：判断是否为内建命令
+- `run_builtin()`：执行内建命令（`run_builtin_command()` 支持为父进程内建命令临时应用并恢复重定向）
+- `run_external()`：`fork` → 子进程恢复信号默认行为并通过 `setup_redirections()` 接好重定向 → `execvp()`；父进程 `waitpid` 回收
+- `status_to_code()`：把 `waitpid` 的 status 转为退出码（被信号终止则为 `128 + 信号`）
 
 ### 5. 管道模块（`pipeline.c`）
 
 - `create_pipes()`：`pipe()` 创建 `n-1` 个管道
-- `launch_pipeline_children()`：为每个命令段 `fork` 一个子进程
-- `connect_adjacent_pipes()`：`dup2` 连接 stdin/stdout 并关闭多余端
+- `connect_adjacent_pipes()`：子进程用 `dup2` 连接相邻管道并关闭全部管道 fd
 - `close_unused_fds_in_child()`：防止管道卡死的关键步骤
 - `close_all_pipe_fds_in_parent()`：父进程关闭所有管道端
-- `wait_pipeline_children()`：回收所有子进程
+- `wait_pipeline_children()`：回收所有子进程，返回最后一个子进程的退出码
+- `run_pipeline()`：为每段命令 `fork` 子进程；子进程也可执行内建命令（在子进程中运行，不影响父 shell 状态）
 
 ### 6. 重定向模块（`redirect.c`）
 
@@ -108,20 +114,22 @@ minishell/
 - `open_output_file()`：`O_WRONLY|O_CREAT|O_TRUNC` / `O_APPEND` 打开输出文件
 - `dup2_redirect()`：`dup2(fd, STDIN_FILENO / STDOUT_FILENO)`
 - `close_redirect_fd()`：关闭临时 fd
+- `setup_redirections()`：依次应用一条命令的全部重定向
 
-### 7. 信号与进程回收模块（`signal_env.c`）
+### 7. 信号与环境变量模块（`signal_env.c`）
 
-- `sigint_handler()`：父进程忽略 / 提示；子进程恢复默认终止行为
-- `sigchld_handler_optional()`：异步回收或标记子进程状态
-- `wait_all_children()`：`waitpid(-1, ..., WNOHANG/0)` 回收子进程
+- `install_signal_handlers()`：父进程忽略 `SIGINT` / `SIGQUIT`，`Ctrl+C` 只终止子进程
+- `restore_signal_default()`：子进程 `fork` 后恢复默认信号行为
+- `init_env()`：设置 `SHELL`（指向 `/proc/self/exe`）与 `PWD`
 - `env_get() / env_set() / env_unset()`：环境变量增删查
+- `sigint_handler()` / `sigchld_handler_optional()`：预留扩展接口，当前未启用
 
 ### 8. 工具与清理模块（`utils.c`）
 
-- `safe_malloc()` / `xstrdup()`：带错误检查的内存分配
-- `print_error()`：统一错误输出（`perror` / 自定义信息）
+- `safe_malloc()` / `safe_realloc()` / `xstrdup()`：带错误检查的内存分配
+- `print_error()`：统一错误输出
 - `free_token_array()`：释放分词结果
-- `shell_cleanup()`：退出前释放资源
+- `shell_cleanup()`：退出前刷新输出缓冲
 
 ## 核心数据结构
 
@@ -179,52 +187,52 @@ make clean
 需要其他构建方式时，也可以直接调用 `gcc`（以实际 `Makefile` 为准）：
 
 ```bash
-gcc -Wall -g -Iinclude src/*.c -o minishell
+gcc -Wall -Wextra -g -O2 -std=gnu11 -Iinclude src/*.c -o minishell
 ```
 
 ### 运行示例
 
 ```text
 $ ./minishell
-minishell> ls -l
-minishell> echo hello world
-minishell> pwd
-minishell> cd /tmp
-minishell> cat a.txt | grep foo | wc -l
-minishell> echo hello > out.txt
-minishell> wc -l < out.txt
-minishell> exit
+minishell ~/Desktop> ls -l
+minishell ~/Desktop> echo hello world
+minishell ~/Desktop> pwd
+minishell ~/Desktop> cd /tmp
+minishell /tmp> cat a.txt | grep foo | wc -l
+minishell /tmp> echo hello > out.txt
+minishell /tmp> wc -l < out.txt
+minishell /tmp> exit
 ```
+
+> 提示符会随 `cd` 即时更新：位于 `HOME` 之下时显示为 `minishell ~/相对路径> `，否则显示 `minishell 绝对路径> `。通过管道 / 重定向把命令喂给 minishell 时不打印提示符，便于脚本化测试。
 
 ## 运行时执行流程
 
 ```text
 [启动 ./minishell]
    │
+   ├─→ print_banner()（仅交互模式）
    ├─→ init_shell()
-   │      └─ install_signal_handlers()
+   │      └─ install_signal_handlers() + init_env()
    │
    └─→ while (1)  REPL 主循环
           │
           ├─ 1. print_prompt() + read_input_line()
           │      └─ 空行 / Ctrl+D → 继续或 exit
           │
-          ├─ 2. parse_pipeline() + parse_redirections() + build_argv()
-          │      └─ 得到 cmd_seg[0..n-1] 及重定向信息
+          ├─ 2. parse_line() → tokenize() → parse_pipeline() → parse_command()
+          │      └─ 得到 cmds[0..n-1] 及各自的重定向信息
           │
-          ├─ 3. 是否含管道？
-          │      ├─ 否：
-          │      │    ├─ is_builtin ? → run_builtin()（父进程）
-          │      │    └─ 外部命令   ? → fork → child: dup2 + execvp / parent: waitpid
-          │      │
-          │      └─ 是：
-          │           └─ create_pipes()
-          │              → for each segment: fork
-          │                  → child: connect_pipeline_fd + setup_redirections + execvp
-          │              → parent: close_all_pipe_fds_in_parent()
-          │              → wait_pipeline_children()
+          ├─ 3. execute_pipeline()
+          │      ├─ 有管道 → run_pipeline()
+          │      │    └─ create_pipes() → 每段 fork
+          │      │         → child: connect_adjacent_pipes() + setup_redirections() → 内建 / execvp
+          │      │         → parent: close_all_pipe_fds_in_parent() + wait_pipeline_children()
+          │      └─ 无管道：
+          │           ├─ 内建命令 → run_builtin()（父进程，重定向临时生效）
+          │           └─ 外部命令 → run_external()：fork → child: setup_redirections() + execvp；parent: waitpid
           │
-          └─ 4. 处理错误 / 退出码，回到提示符
+          └─ 4. 更新 $? 退出码，回到提示符
 ```
 
 ## 测试
@@ -254,8 +262,10 @@ bash run_tests.sh
 
 - `project_info.md`：完整设计文档（架构、数据结构、关键流程、踩坑点、扩展方向）
 - `include/*.h`、`src/*.c`：所有模块均已实现，`make` 无警告编译通过
-- `Makefile`：支持 `make` / `make run` / `make test` / `make clean`
+- `Makefile`：支持 `make` / `make run` / `make test` / `make clean`（`-Wall -Wextra -g -O2 -std=gnu11` 零警告）
 - `tests/cases.txt`、`tests/run_tests.sh`：16 条自动化用例，执行 `make test` 或 `bash tests/run_tests.sh` 即可运行（Ubuntu 实测：编译 0 warning，16/16 通过）
+- 提示符已支持当前路径：`minishell ~/Desktop> ` / `minishell /tmp> `，`cd` 后即时更新；非交互输入时不打印提示符
+- 工程规范：`.gitignore` 忽略编译产物；`-Wextra` 下保持零警告
 
 ### 快速验证
 

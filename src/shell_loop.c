@@ -3,12 +3,44 @@
 #include "executor.h"
 #include "signal_env.h"
 
+/* 把当前工作目录格式化为提示符路径：HOME 下的路径显示为 ~/... */
+static void format_prompt_path(char *out, size_t size)
+{
+    char cwd[PATH_MAX];
+    const char *home;
+
+    if (getcwd(cwd, sizeof(cwd)) == NULL) {
+        snprintf(out, size, "?");
+        return;
+    }
+
+    home = env_get("HOME");
+    if (home != NULL && home[0] == '/' && strcmp(home, "/") != 0) {
+        size_t hlen = strlen(home);
+        while (hlen > 1 && home[hlen - 1] == '/')
+            hlen--;
+        if (strncmp(cwd, home, hlen) == 0 &&
+            (cwd[hlen] == '\0' || cwd[hlen] == '/')) {
+            if (cwd[hlen] == '\0')
+                snprintf(out, size, "~");
+            else
+                snprintf(out, size, "~%s", cwd + hlen);
+            return;
+        }
+    }
+
+    snprintf(out, size, "%s", cwd);
+}
+
 void print_prompt(void)
 {
     /* 非交互输入（管道 / 重定向）时不打印提示符，方便脚本化测试 */
     if (!isatty(STDIN_FILENO))
         return;
-    fputs(PROMPT, stdout);
+
+    char path[PATH_MAX + 1];
+    format_prompt_path(path, sizeof(path));
+    printf("%s %s> ", PROMPT, path);
     fflush(stdout);
 }
 

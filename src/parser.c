@@ -36,11 +36,15 @@ void free_pipeline(struct pipeline *pl)
     pl->cmd_count = 0;
 }
 
-/* 把当前缓冲区内容落成一个 token */
+/*
+ * 把当前缓冲区内容落成一个 token。
+ * has_token 单独记录“当前词是否已经开始”，这样 "" / '' 这类空引号参数
+ * 也能生成空字符串 token，而不会被当作没有词直接丢掉。
+ */
 static int flush_token(char **tokens, int *count, int max_tokens,
-                       char *buf, int *blen)
+                       char *buf, int *blen, int *has_token)
 {
-    if (*blen == 0)
+    if (*has_token == 0)
         return 0;
     if (*count >= max_tokens) {
         fprintf(stderr, "minishell: command has too many tokens\n");
@@ -50,6 +54,7 @@ static int flush_token(char **tokens, int *count, int max_tokens,
     tokens[*count] = xstrdup(buf);
     (*count)++;
     *blen = 0;
+    *has_token = 0;
     return 0;
 }
 
@@ -75,6 +80,7 @@ static int tokenize(const char *line, char **tokens, int max_tokens)
 {
     char *buf = safe_malloc(MAX_LINE);
     int blen = 0;
+    int has_token = 0;
     int count = 0;
     size_t i = 0;
 
@@ -82,14 +88,14 @@ static int tokenize(const char *line, char **tokens, int max_tokens)
         unsigned char c = (unsigned char)line[i];
 
         if (isspace(c)) {
-            if (flush_token(tokens, &count, max_tokens, buf, &blen) < 0)
+            if (flush_token(tokens, &count, max_tokens, buf, &blen, &has_token) < 0)
                 goto fail;
             i++;
             continue;
         }
 
         if (c == '|' || c == '<') {
-            if (flush_token(tokens, &count, max_tokens, buf, &blen) < 0)
+            if (flush_token(tokens, &count, max_tokens, buf, &blen, &has_token) < 0)
                 goto fail;
             if (push_meta(tokens, &count, max_tokens, c == '|' ? "|" : "<") < 0)
                 goto fail;
@@ -98,7 +104,7 @@ static int tokenize(const char *line, char **tokens, int max_tokens)
         }
 
         if (c == '>') {
-            if (flush_token(tokens, &count, max_tokens, buf, &blen) < 0)
+            if (flush_token(tokens, &count, max_tokens, buf, &blen, &has_token) < 0)
                 goto fail;
             if (line[i + 1] == '>') {
                 if (push_meta(tokens, &count, max_tokens, ">>") < 0)
@@ -112,10 +118,11 @@ static int tokenize(const char *line, char **tokens, int max_tokens)
             continue;
         }
 
-        if (c == '#' && blen == 0)      /* 词首的 # 开始注释 */
+        if (c == '#' && blen == 0 && has_token == 0)   /* 词首的 # 开始注释 */
             break;
 
         if (c == '\'') {                /* 单引号：内部完全字面 */
+            has_token = 1;
             i++;
             while (line[i] != '\0' && line[i] != '\'') {
                 if (blen >= MAX_LINE - 1) {
@@ -133,6 +140,7 @@ static int tokenize(const char *line, char **tokens, int max_tokens)
         }
 
         if (c == '"') {                 /* 双引号：\" \\ \$ \` 可转义 */
+            has_token = 1;
             i++;
             while (line[i] != '\0' && line[i] != '"') {
                 if (line[i] == '\\' && line[i + 1] != '\0' &&
@@ -162,6 +170,7 @@ static int tokenize(const char *line, char **tokens, int max_tokens)
                 goto fail;
             }
             buf[blen++] = line[i++];
+            has_token = 1;
             continue;
         }
 
@@ -170,9 +179,10 @@ static int tokenize(const char *line, char **tokens, int max_tokens)
             goto fail;
         }
         buf[blen++] = line[i++];
+        has_token = 1;
     }
 
-    if (flush_token(tokens, &count, max_tokens, buf, &blen) < 0)
+    if (flush_token(tokens, &count, max_tokens, buf, &blen, &has_token) < 0)
         goto fail;
 
     free(buf);

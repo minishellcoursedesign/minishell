@@ -27,7 +27,7 @@
 #define MAX_ARGS    128    /* 单条命令参数个数上限 */
 #define MAX_REDIRS  8      /* 单条命令重定向上限 */
 #define MAX_CMDS    32     /* 一条流水线中命令段上限 */
-#define PROMPT      "minishell> "
+#define PROMPT      "minishell"   /* 提示符前缀，实际输出形如 "minishell ~/Desktop> " */
 
 /* ---------- 重定向类型 ---------- */
 enum redir_type {
