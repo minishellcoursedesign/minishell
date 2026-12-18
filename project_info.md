@@ -21,10 +21,11 @@ minishell 是一个用 C 语言实现的迷你命令解释器（简化版 bash�
 | 信号处理 | 父进程忽略 SIGINT/SIGQUIT，子进程恢复默认；Ctrl+D 退出 |
 | 注释 | 词首 `#` 到行尾视为注释 |
 | 交互提示 | 终端下打印 `minishell 当前路径> `（`HOME` 下显示为 `~`），管道输入时不打印提示符 |
+| 行编辑与历史 | 交互模式下方向键 `↑/↓` 翻阅历史、`←/→` 移动光标；读取 `~/.bash_history` 并记录本次会话命令 |
 
 ### 不支持（与 bash 的差异）
 
-`&&` `||` `;` `&` 后台、变量展开 `$VAR`、通配符、命令替换、`2>` 重定向、脚本语法、Tab 补全、历史记录。
+`&&` `||` `;` `&` 后台、变量展开 `$VAR`、通配符、命令替换、`2>` 重定向、脚本语法、Tab 补全；历史记录不写回 `~/.bash_history`。
 
 ## 3. 总体架构
 
@@ -32,8 +33,10 @@ minishell 是一个用 C 语言实现的迷你命令解释器（简化版 bash�
 main.c
   └─ init_shell()            （signal_env.c）
   └─ shell_loop()            （shell_loop.c）
-        ├─ print_prompt()
-        ├─ read_input_line() ──> getline()
+        ├─ build_prompt()           （提示符含当前路径）
+        ├─ read_input_line()        （line_editor.c：交互模式逐键编辑 / 非交互 getline）
+        │     ├─ 历史：~/.bash_history + 会话记录（↑/↓、←/→）
+        │     └─ 终端 termios 进入/退出编辑模式
         ├─ trim_and_skip_empty()
         └─ dispatch_line()
               ├─ parse_line()        （parser.c）
@@ -122,7 +125,7 @@ struct pipeline {
 ## 8. 可扩展方向
 
 - 后台执行 `&` 与作业控制（`jobs`/`fg`/`bg`），配合 SIGCHLD 异步回收；
-- 历史记录（readline 或自己实现上下键）、Tab 补全；
+- Tab 补全；
 - 变量展开 `$VAR` 与通配符 `*`；
 - `&&` `||` `;` 逻辑连接符；
 - 错误重定向 `2>`、`2>&1`。
@@ -137,9 +140,11 @@ struct pipeline {
 | `include/builtins.h` | 内建命令接口 |
 | `include/redirect.h` | 重定向接口 |
 | `include/pipeline.h` | 管道接口 |
+| `include/line_editor.h` | 行编辑与历史接口 |
 | `include/signal_env.h` | 信号与环境变量接口 |
 | `src/main.c` | 程序入口 |
 | `src/shell_loop.c` | REPL 主循环 |
+| `src/line_editor.c` | 方向键行编辑、光标移动、历史记录 |
 | `src/parser.c` | 词法/语法解析 |
 | `src/executor.c` | 命令分发、fork/execvp/waitpid |
 | `src/builtins.c` | cd/exit/export/unset/env |

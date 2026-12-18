@@ -68,6 +68,6 @@ void shell_cleanup(void);
 /* ---------- shell_loop.c ---------- */
 void init_shell(void);
 void shell_loop(void);
-void print_prompt(void);
+void build_prompt(char *out, size_t size);
 
 #endif /* SHELL_H */

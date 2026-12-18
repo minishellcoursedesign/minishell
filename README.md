@@ -45,6 +45,7 @@ minishell/
 │   ├── builtins.h            # 内建命令接口
 │   ├── redirect.h            # 重定向接口
 │   ├── pipeline.h            # 管道接口
+│   ├── line_editor.h         # 行编辑与历史记录接口
 │   └── signal_env.h          # 信号与环境变量接口
 ├── src/                      # 源码实现
 │   ├── main.c                # 程序入口、初始化、启动主循环
@@ -55,6 +56,7 @@ minishell/
 │   ├── builtins.c            # cd / exit / export / env 等内建命令
 │   ├── redirect.c            # < / > / >> 与 dup2、fd 管理
 │   ├── pipeline.c            # 单级 / 多级 pipe 创建与连接
+│   ├── line_editor.c         # 方向键行编辑、光标移动、历史记录
 │   ├── signal_env.c          # SIGINT / SIGCHLD 处理、环境变量操作
 │   └── utils.c               # 错误处理、内存释放、辅助函数
 └── tests/                    # 测试脚本与用例
@@ -73,15 +75,25 @@ minishell/
 
 ### 2. 主循环模块（`shell_loop.c`）
 
-- `print_prompt()`：打印 `minishell 当前路径> ` 形式的提示符
+- `build_prompt()`：生成 `minishell 当前路径> ` 形式的提示符
   - 当前目录位于 `HOME` 下时用 `~` 缩写（如 `minishell ~/Desktop> `）
   - 不在 `HOME` 下时显示绝对路径（如 `minishell /tmp> `）
-  - 非交互输入（管道 / 重定向）时不打印提示符，方便脚本化测试
   - 每次循环重新读取 `getcwd()`，`cd` 后提示符立即更新
 - `format_prompt_path()`：负责上述路径缩写逻辑
-- `read_input_line()`：`getline` 读取一行，`EINTR` 时重试
 - `trim_and_skip_empty()`：去除首尾空白、跳过空行
 - `dispatch_line()`：解析并执行，更新 `g_last_status`（语法错误为 2）
+
+### 2.1 行编辑与历史记录模块（`line_editor.c`）
+
+- `read_input_line()`：交互模式下接管终端逐键读取；非交互输入退化为 `getline`
+  - 关闭 `ICANON / ECHO / ISIG / IEXTEN`，逐字节读取按键，返回前恢复终端属性
+  - **↑ / ↓**：在当前行填入上一条 / 下一条历史命令；没有下一条历史时不填充
+  - **← / →**：在当前行内左右移动光标；字符插入、Backspace / Delete 均在光标处操作
+  - 额外支持 Home / End、`Ctrl+A`（行首）、`Ctrl+E`（行尾）、`Ctrl+U / Ctrl+K`（删前后段）、`Ctrl+C`（丢弃当前行）、`Ctrl+D`（空行退出）
+  - 重绘整行（`\r` + 提示符 + 内容 + `\x1b[K` + 光标回移）
+- `history_add()`：把执行过的命令加入当前会话历史（去连续重复、上限 100 条）
+- `history_load_bash()`：启动时读取 `~/.bash_history`（跳过注释 / 时间戳行，保留最近 100 条）
+- `history_clear()`：清空历史记录
 
 ### 3. 解析模块（`parser.c`）
 
@@ -163,6 +175,8 @@ struct pipeline {
 | 管道 + 重定向 | 每段命令可各自带重定向 | `grep foo < a.txt \| sort > b.txt` |
 | 内建命令 | `cd`、`exit`、`export`、`unset`、`env` | `cd ..`、`export FOO=bar` |
 | 空行 / 空白 | 忽略并重新显示提示符 | 直接回车 |
+| 行编辑 | 方向键移动光标 / 插入 / 删除 | `←`、`→`、Backspace |
+| 历史记录 | `↑` 上一条、`↓` 下一条（无下一条不填充）；会读取 `~/.bash_history` | 运行过 `ls` 后按 `↑` |
 | `Ctrl+D` | EOF，退出 shell | — |
 
 > 暂不支持：`&&` / `||` / `;` / `&`（后台）、变量展开 `$VAR`、通配符 `*`、命令替换、重定向的 `2>`、脚本文件执行、Tab 补全等。
@@ -205,6 +219,8 @@ minishell /tmp> exit
 ```
 
 > 提示符会随 `cd` 即时更新：位于 `HOME` 之下时显示为 `minishell ~/相对路径> `，否则显示 `minishell 绝对路径> `。通过管道 / 重定向把命令喂给 minishell 时不打印提示符，便于脚本化测试。
+>
+> 交互模式下可直接用方向键编辑：`↑/↓` 翻阅历史命令（启动时会加载 `~/.bash_history`，也会记录本次会话执行过的命令），`←/→` 移动光标，Enter 执行当前行。
 
 ## 运行时执行流程
 
@@ -217,7 +233,7 @@ minishell /tmp> exit
    │
    └─→ while (1)  REPL 主循环
           │
-          ├─ 1. print_prompt() + read_input_line()
+          ├─ 1. build_prompt() + read_input_line()（行编辑 / 历史记录，自动打印提示符）
           │      └─ 空行 / Ctrl+D → 继续或 exit
           │
           ├─ 2. parse_line() → tokenize() → parse_pipeline() → parse_command()
@@ -251,7 +267,7 @@ bash run_tests.sh
 本项目只保留核心机制，不追求与 bash 兼容：
 
 - 没有脚本语法（if / for / while / 函数 / 变量赋值语法）
-- 没有命令补全、历史记录（可后续扩展）
+- 没有命令补全；历史记录仅支持方向键翻阅（读取 `~/.bash_history` + 会话内记录），不会写回 `~/.bash_history`
 - 不支持通配符、命令替换、算术展开
 - 不支持后台执行 `&` 与作业控制
 - 内建命令集合最小化：`cd`、`exit`、`export`、`unset`、`env`
@@ -265,6 +281,7 @@ bash run_tests.sh
 - `Makefile`：支持 `make` / `make run` / `make test` / `make clean`（`-Wall -Wextra -g -O2 -std=gnu11` 零警告）
 - `tests/cases.txt`、`tests/run_tests.sh`：16 条自动化用例，执行 `make test` 或 `bash tests/run_tests.sh` 即可运行（Ubuntu 实测：编译 0 warning，16/16 通过）
 - 提示符已支持当前路径：`minishell ~/Desktop> ` / `minishell /tmp> `，`cd` 后即时更新；非交互输入时不打印提示符
+- 行编辑与历史记录：`↑/↓` 翻阅历史（加载 `~/.bash_history` + 会话历史）、`←/→` 移动光标，支持 Backspace / Delete 与行内插入
 - 工程规范：`.gitignore` 忽略编译产物；`-Wextra` 下保持零警告
 
 ### 快速验证

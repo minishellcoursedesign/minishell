@@ -2,6 +2,7 @@
 #include "parser.h"
 #include "executor.h"
 #include "signal_env.h"
+#include "line_editor.h"
 
 /* 把当前工作目录格式化为提示符路径：HOME 下的路径显示为 ~/... */
 static void format_prompt_path(char *out, size_t size)
@@ -32,27 +33,14 @@ static void format_prompt_path(char *out, size_t size)
     snprintf(out, size, "%s", cwd);
 }
 
-void print_prompt(void)
+void build_prompt(char *out, size_t size)
 {
-    /* 非交互输入（管道 / 重定向）时不打印提示符，方便脚本化测试 */
-    if (!isatty(STDIN_FILENO))
-        return;
-
     char path[PATH_MAX + 1];
-    format_prompt_path(path, sizeof(path));
-    printf("%s %s> ", PROMPT, path);
-    fflush(stdout);
-}
 
-static ssize_t read_input_line(char **line, size_t *cap)
-{
-    ssize_t n;
-    while ((n = getline(line, cap, stdin)) < 0) {
-        if (errno == EINTR)
-            continue;       /* 被信号打断则重试 */
-        return -1;          /* EOF 或真正出错 */
-    }
-    return n;
+    if (out == NULL || size == 0)
+        return;
+    format_prompt_path(path, sizeof(path));
+    snprintf(out, size, "%s %s> ", PROMPT, path);
 }
 
 /* 去除首尾空白（含换行），整行空白则返回 NULL */
@@ -98,11 +86,14 @@ void shell_loop(void)
 {
     char *line = NULL;
     size_t cap = 0;
+    char prompt[PATH_MAX + 64];
 
     while (1) {
-        print_prompt();
+        /* 每次循环重新生成提示符（cd 后路径立即更新）；
+         * 交互模式下由 read_input_line() 负责输出提示符并在编辑时重绘 */
+        build_prompt(prompt, sizeof(prompt));
 
-        ssize_t n = read_input_line(&line, &cap);
+        ssize_t n = read_input_line(&line, &cap, prompt);
         if (n < 0) {
             if (isatty(STDIN_FILENO))
                 putchar('\n');      /* Ctrl+D 退出时补一个换行 */
@@ -113,6 +104,7 @@ void shell_loop(void)
         if (cmdline == NULL)
             continue;
 
+        history_add(cmdline);
         dispatch_line(cmdline);
     }
 
